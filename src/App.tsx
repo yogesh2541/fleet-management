@@ -5,6 +5,7 @@ import Drivers from "./pages/Drivers";
 import VehicleDetail from "./pages/VehicleDetail";
 import DriverDetail from "./pages/DriverDetail";
 import TripDetail from "./pages/TripDetail";
+import BankDetail from "./pages/BankDetail";
 import Reports from "./pages/Reports";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
@@ -76,6 +77,16 @@ function App() {
             <ProtectedRoute>
               <MainLayout title="Trip Details">
                 <TripDetail />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/bank-accounts/:id"
+          element={
+            <ProtectedRoute>
+              <MainLayout title="Bank Details">
+                <BankDetail />
               </MainLayout>
             </ProtectedRoute>
           }

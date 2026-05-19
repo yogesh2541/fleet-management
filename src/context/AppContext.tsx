@@ -34,6 +34,8 @@ export interface Driver {
   licenseStatus: "Verified" | "Reviewing" | "Expired";
   idProofStatus: "Verified" | "Reviewing" | "Pending";
   photoUrl?: string;
+  licenseImageUrl?: string;
+  idProofImageUrl?: string;
 }
 
 export interface AssistantDriver {
@@ -43,6 +45,8 @@ export interface AssistantDriver {
   licenseNumber: string;
   idProof: string;
   photoUrl?: string;
+  licenseImageUrl?: string;
+  idProofImageUrl?: string;
 }
 
 export interface TripLine {
@@ -63,13 +67,24 @@ export interface Trip {
   status: "In Progress" | "Completed";
 }
 
+export interface BankTransaction {
+  id: string;
+  date: string; // ISO date (YYYY-MM-DD)
+  description: string;
+  spent: number;
+  received: number;
+}
+
 export interface BankAccount {
   id: string;
   holderName: string;
   bankName: string;
+  email?: string;
   accountNo: string;
   accountType: "Savings" | "Current";
   ifsc: string;
+  openingBalance?: number;
+  transactions?: BankTransaction[];
 }
 
 interface AppContextType {

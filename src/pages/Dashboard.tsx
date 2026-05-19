@@ -252,9 +252,12 @@ export default function Dashboard() {
               {bankAccounts.map((b) => (
                 <div
                   key={b.id}
-                  className="flex items-center justify-between bg-gray-900 rounded-xl p-4 border border-gray-800 hover:border-gray-700 transition-colors"
+                  className="w-full flex items-center justify-between bg-gray-900 rounded-xl p-4 border border-gray-800 hover:border-gray-700 transition-colors group"
                 >
-                  <div className="flex items-center gap-4">
+                  <button
+                    onClick={() => navigate(`/bank-accounts/${b.id}`)}
+                    className="flex-1 flex items-center gap-4 text-left"
+                  >
                     <div className="h-10 w-10 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0">
                       <Landmark className="h-5 w-5 text-emerald-400" />
                     </div>
@@ -264,17 +267,20 @@ export default function Dashboard() {
                         {b.bankName} • {b.accountType} • •••• {b.accountNo.slice(-4)}
                       </p>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-1">
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-gray-400 transition-colors" />
                     <button
                       onClick={() => openEditBank(b.id)}
                       className="p-1.5 rounded-lg text-gray-500 hover:text-blue-400 hover:bg-gray-800 transition-colors"
+                      title="Quick edit"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => setDeleteConfirm(b.id)}
                       className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-gray-800 transition-colors"
+                      title="Delete account"
                     >
                       <X className="h-4 w-4" />
                     </button>

@@ -17,7 +17,7 @@ import {
   Pencil,
   X,
   CreditCard,
-  BadgeCheck,
+ 
 } from "lucide-react";
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from "firebase/firestore";
 import { db } from "../services/firebase";
@@ -1921,7 +1921,7 @@ function TripTab({ vehicleId, trips, addTrip, updateTrip, deleteTrip }: TripTabP
             <p className="text-sm text-gray-500">No trips recorded for this vehicle yet.</p>
           </div>
         ) : (
-          trips.map((t) => {
+          sortedTrips.map((t) => {
             const spent = t.lines.reduce((s, l) => s + l.spent, 0);
             const received = t.lines.reduce((s, l) => s + l.received, 0);
             return (
@@ -1932,6 +1932,9 @@ function TripTab({ vehicleId, trips, addTrip, updateTrip, deleteTrip }: TripTabP
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+                        Trip #{getTripNumber(t.id)}
+                      </span>
                       <span className="text-sm font-medium text-white">
                         {t.from} → {t.to}
                       </span>
