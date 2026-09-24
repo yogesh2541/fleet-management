@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import { getStorage } from "firebase/storage";
 
@@ -14,6 +14,11 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app);
+// ignoreUndefinedProperties: drop `undefined` fields on write instead of
+// throwing. Optional model fields (salary, photoUrl, mainDriverId, …) are
+// often undefined when spreading a record into an update.
+export const db = initializeFirestore(app, {
+  ignoreUndefinedProperties: true,
+});
 export const auth = getAuth(app);
 export const storage = getStorage(app);

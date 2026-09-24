@@ -3,6 +3,8 @@ import {
   LayoutDashboard,
   FileBarChart,
   User,
+  Truck,
+  Building2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -15,8 +17,12 @@ interface MenuItem {
 
 const menuItems: MenuItem[] = [
   { label: "Dashboard", path: "/", icon: LayoutDashboard },
+  { label: "Trucks", path: "/trucks", icon: Truck },
   { label: "Drivers", path: "/drivers", icon: User },
+  { label: "Transporters", path: "/transporters", icon: Building2 },
   { label: "Reports", path: "/reports", icon: FileBarChart },
+  // Trips is hidden from nav for now (route still works at /trips).
+  // { label: "Trips", path: "/trips", icon: Route },
 ];
 
 interface SidebarProps {

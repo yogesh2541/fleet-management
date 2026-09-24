@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Plus,
-  ChevronRight,
   Landmark,
   Truck,
   X,
@@ -10,19 +9,31 @@ import {
   EyeOff,
   Pencil,
   Trash2,
+  Wallet,
 } from "lucide-react";
 import { useAppContext } from "../context/AppContext";
+import { accountLedger } from "../utils/ledger";
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { vehicles, drivers, bankAccounts, addVehicle, deleteVehicle, addBankAccount, updateBankAccount, deleteBankAccount } =
+  const { vehicles, drivers, trips, bankAccounts, cashAccount, addVehicle, deleteVehicle, addBankAccount, updateBankAccount, deleteBankAccount, restoreBankAccount } =
     useAppContext();
+
+  // Cash in hand: hand-entered cash entries plus trip lines paid in cash.
+  const cashBalance = accountLedger(cashAccount, trips, vehicles).reduce(
+    (sum, t) => sum + (t.received || 0) - (t.spent || 0),
+    0
+  );
 
   const [showVehicleModal, setShowVehicleModal] = useState(false);
   const [showBankModal, setShowBankModal] = useState(false);
   const [deleteVehicleTarget, setDeleteVehicleTarget] = useState<string | null>(null);
   const [editBankId, setEditBankId] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [deleteConfirmFinal, setDeleteConfirmFinal] = useState<string | null>(null);
+  const [recentlyDeleted, setRecentlyDeleted] = useState<any | null>(null);
+  const [undoVisible, setUndoVisible] = useState(false);
+  const [undoTimerId, setUndoTimerId] = useState<number | null>(null);
 
   // ── Vehicle form state ──────────────────────────────────
   const emptyVForm = {
@@ -84,9 +95,11 @@ export default function Dashboard() {
   const emptyBForm = {
     holderName: "",
     bankName: "",
+    email: "",
     accountNo: "",
     accountType: "Savings" as "Savings" | "Current",
     ifsc: "",
+    openingBalance: 0,
   };
   const [bForm, setBForm] = useState(emptyBForm);
   const [retypeAccountNo, setRetypeAccountNo] = useState("");
@@ -122,9 +135,11 @@ export default function Dashboard() {
     setBForm({
       holderName: b.holderName,
       bankName: b.bankName,
+      email: b.email ?? "",
       accountNo: b.accountNo,
       accountType: b.accountType,
       ifsc: b.ifsc,
+      openingBalance: b.openingBalance ?? 0,
     });
     setRetypeAccountNo(b.accountNo);
     setBErrors({});
@@ -149,9 +164,39 @@ export default function Dashboard() {
 
   async function handleDeleteBank() {
     if (deleteConfirm) {
-      await deleteBankAccount(deleteConfirm);
+      // Move to final confirmation step
+      setDeleteConfirmFinal(deleteConfirm);
       setDeleteConfirm(null);
     }
+  }
+
+  async function performDeleteBank(id: string) {
+    const acc = bankAccounts.find((b) => b.id === id) ?? null;
+    if (!id) return;
+    // delete immediately
+    await deleteBankAccount(id);
+    // save for possible undo
+    setRecentlyDeleted(acc);
+    setUndoVisible(true);
+    // auto-hide after 6s
+    const tid = window.setTimeout(() => {
+      setUndoVisible(false);
+      setRecentlyDeleted(null);
+      setUndoTimerId(null);
+    }, 6000);
+    setUndoTimerId(tid);
+  }
+
+  async function handleUndo() {
+    if (!recentlyDeleted) return;
+    // restore with same id
+    await restoreBankAccount(recentlyDeleted);
+    setUndoVisible(false);
+    if (undoTimerId) {
+      clearTimeout(undoTimerId);
+      setUndoTimerId(null);
+    }
+    setRecentlyDeleted(null);
   }
 
   return (
@@ -210,7 +255,7 @@ export default function Dashboard() {
                     </div>
                   </button>
                   <div className="flex items-center gap-2 shrink-0">
-                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-gray-400 transition-colors" />
+                    {/* Chevron removed per UX request */}
                     <button
                       onClick={() => setDeleteVehicleTarget(v.id)}
                       className="p-1.5 rounded-lg text-gray-500 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
@@ -239,6 +284,28 @@ export default function Dashboard() {
             </button>
           </div>
 
+          {/* Built-in Cash ledger — always first, can't be added/edited/deleted. */}
+          <button
+            onClick={() => navigate(`/bank-accounts/${cashAccount.id}`)}
+            className="w-full flex items-center justify-between gap-4 bg-gray-900 rounded-xl p-4 mb-3 border border-gray-800 hover:border-gray-700 transition-colors text-left"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center shrink-0">
+                <Wallet className="h-5 w-5 text-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-white">Cash</p>
+                <p className="text-xs text-gray-500">Cash &amp; miscellaneous entries</p>
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <p className={`text-sm font-medium ${cashBalance < 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                {cashBalance < 0 ? "-" : ""}₹{Math.abs(cashBalance).toLocaleString("en-IN")}
+              </p>
+              <p className="text-xs text-gray-500">in hand</p>
+            </div>
+          </button>
+
           {bankAccounts.length === 0 ? (
             <div className="bg-gray-900 rounded-xl border border-gray-800 p-8 text-center">
               <Landmark className="h-10 w-10 text-gray-600 mx-auto mb-3" />
@@ -264,12 +331,12 @@ export default function Dashboard() {
                     <div>
                       <p className="text-sm font-medium text-white">{b.holderName}</p>
                       <p className="text-xs text-gray-500">
-                        {b.bankName} • {b.accountType} • •••• {b.accountNo.slice(-4)}
+                        {b.bankName} • {b.accountType} • {b.accountNo}
                       </p>
                     </div>
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
-                    <ChevronRight className="h-5 w-5 text-gray-600 group-hover:text-gray-400 transition-colors" />
+                    {/* Chevron removed per UX request */}
                     <button
                       onClick={() => openEditBank(b.id)}
                       className="p-1.5 rounded-lg text-gray-500 hover:text-blue-400 hover:bg-gray-800 transition-colors"
@@ -456,6 +523,21 @@ export default function Dashboard() {
                 {bErrors.bankName && <p className="text-xs text-rose-400 mt-1">{bErrors.bankName}</p>}
               </div>
 
+              {/* Bank Email */}
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">
+                  Bank Email
+                </label>
+                <input
+                  type="email"
+                  placeholder="e.g. you@example.com"
+                  value={bForm.email}
+                  onChange={(e) => setBForm({ ...bForm, email: e.target.value })}
+                  className={`w-full h-10 px-3 rounded-lg bg-gray-800 border text-sm text-gray-200 placeholder-gray-500 outline-none focus:ring-1 focus:ring-blue-500 transition-colors ${bErrors.email ? "border-rose-500 focus:border-rose-500" : "border-gray-700 focus:border-blue-500"}`}
+                />
+                {bErrors.email && <p className="text-xs text-rose-400 mt-1">{bErrors.email}</p>}
+              </div>
+
               {/* Account No. */}
               <div>
                 <label className="block text-xs font-medium text-gray-400 mb-1">
@@ -534,6 +616,21 @@ export default function Dashboard() {
                   className={`w-full h-10 px-3 rounded-lg bg-gray-800 border text-sm text-gray-200 placeholder-gray-500 outline-none focus:ring-1 focus:ring-blue-500 transition-colors font-mono ${bErrors.ifsc ? "border-rose-500 focus:border-rose-500" : "border-gray-700 focus:border-blue-500"}`}
                 />
                 {bErrors.ifsc && <p className="text-xs text-rose-400 mt-1">{bErrors.ifsc}</p>}
+              </div>
+
+              {/* Opening Amount */}
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">
+                  Opening Amount
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={bForm.openingBalance || ""}
+                  onChange={(e) => setBForm({ ...bForm, openingBalance: Number(e.target.value) })}
+                  className={`w-full h-10 px-3 rounded-lg bg-gray-800 border text-sm text-gray-200 placeholder-gray-500 outline-none focus:ring-1 focus:ring-blue-500 transition-colors`}
+                />
               </div>
 
             </div>
@@ -615,11 +712,35 @@ export default function Dashboard() {
               </button>
               <button
                 onClick={handleDeleteBank}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-medium text-white transition-colors"
+                className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-sm font-medium text-white transition-colors"
               >
-                Yes, Delete
+                Yes, Proceed to Confirm
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Final confirmation modal */}
+      {deleteConfirmFinal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-900 border border-gray-800 rounded-xl w-full max-w-sm mx-4 p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-white">Confirm Delete</h2>
+            <p className="text-sm text-gray-400">This action is irreversible — this will permanently remove the bank account and its transactions. Are you sure?</p>
+            <div className="flex items-center gap-3 justify-end">
+              <button onClick={() => setDeleteConfirmFinal(null)} className="px-4 py-2 rounded-lg text-sm font-medium text-gray-300 hover:bg-gray-800 transition-colors">Cancel</button>
+              <button onClick={async () => { await performDeleteBank(deleteConfirmFinal); setDeleteConfirmFinal(null); }} className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-medium text-white transition-colors">Yes, Delete Now</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Undo snackbar */}
+      {undoVisible && (
+        <div className="fixed bottom-6 right-6 z-60">
+          <div className="bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 flex items-center gap-4 shadow-lg">
+            <p className="text-sm text-gray-200">Bank account deleted</p>
+            <button onClick={handleUndo} className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-sm text-white">Undo</button>
           </div>
         </div>
       )}

@@ -2,9 +2,13 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import Dashboard from "./pages/Dashboard";
 import Drivers from "./pages/Drivers";
+import Trips from "./pages/Trips";
+import Trucks from "./pages/Trucks";
+import TruckDetail from "./pages/TruckDetail";
 import VehicleDetail from "./pages/VehicleDetail";
 import DriverDetail from "./pages/DriverDetail";
 import TripDetail from "./pages/TripDetail";
+import Transporters from "./pages/Transporters";
 import BankDetail from "./pages/BankDetail";
 import Reports from "./pages/Reports";
 import Login from "./pages/Login";
@@ -42,6 +46,26 @@ function App() {
           }
         />
         <Route
+          path="/trucks"
+          element={
+            <ProtectedRoute>
+              <MainLayout title="Trucks">
+                <Trucks />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/trucks/:id"
+          element={
+            <ProtectedRoute>
+              <MainLayout title="Truck Details">
+                <TruckDetail />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/vehicles/:id"
           element={
             <ProtectedRoute>
@@ -72,6 +96,16 @@ function App() {
           }
         />
         <Route
+          path="/trips"
+          element={
+            <ProtectedRoute>
+              <MainLayout title="Trips">
+                <Trips />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/trips/:id"
           element={
             <ProtectedRoute>
@@ -87,6 +121,16 @@ function App() {
             <ProtectedRoute>
               <MainLayout title="Bank Details">
                 <BankDetail />
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/transporters"
+          element={
+            <ProtectedRoute>
+              <MainLayout title="Transporter Details">
+                <Transporters />
               </MainLayout>
             </ProtectedRoute>
           }

@@ -59,7 +59,8 @@ export default function Reports() {
     return Array.from(map.entries()).sort((a, b) => b[1].spent - a[1].spent);
   }, [filtered]);
 
-  function getVehicleName(vehicleId: string) {
+  function getVehicleName(vehicleId?: string) {
+    if (!vehicleId) return "—";
     const v = vehicles.find((v) => v.id === vehicleId);
     return v?.name || v?.truckNumber || vehicleId;
   }

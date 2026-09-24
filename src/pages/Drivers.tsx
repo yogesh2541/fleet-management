@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus, X, Phone, CreditCard, Pencil, Trash2, BadgeCheck, FileText } from "lucide-react";
+import { Plus, X, Phone, CreditCard, Pencil, Trash2, BadgeCheck, FileText, UserCog, IndianRupee, User } from "lucide-react";
 import { useAppContext, type Driver } from "../context/AppContext";
+import PhoneInput from "../components/PhoneInput";
+import { parsePhone, formatPhone, validatePhone, DEFAULT_DIAL } from "../utils/phone";
 
 const LICENSE_STATUSES = ["Verified", "Reviewing", "Expired"] as const;
 const ID_PROOF_STATUSES = ["Verified", "Reviewing", "Pending"] as const;
@@ -19,7 +21,7 @@ type FormErrors = Partial<Record<keyof FormState, string>>;
 
 const defaultForm: FormState = {
   name: "",
-  phone: "",
+  phone: `${DEFAULT_DIAL} `,
   licenseNumber: "",
   licenseStatus: "Reviewing",
   idProof: "",
@@ -35,10 +37,10 @@ function validate(form: FormState): FormErrors {
     errors.name = "Name must be 2–50 letters only.";
   }
 
-  if (!form.phone.trim()) {
-    errors.phone = "Phone number is required.";
-  } else if (!/^[6-9]\d{9}$/.test(form.phone.trim())) {
-    errors.phone = "Enter a valid 10-digit Indian mobile number.";
+  const { dial, national } = parsePhone(form.phone);
+  const phoneError = validatePhone(dial, national);
+  if (phoneError) {
+    errors.phone = phoneError;
   }
 
   if (!form.licenseNumber.trim()) {
@@ -63,10 +65,16 @@ function validate(form: FormState): FormErrors {
 }
 
 function validatePhoneUniqueness(phone: string, drivers: Driver[], editTargetId?: string | null): string | undefined {
-  const normalizedPhone = phone.trim();
-  const phoneExists = drivers.some(
-    (d) => d.phone === normalizedPhone && d.id !== editTargetId
-  );
+  // Compare on dial + national so legacy bare numbers and new coded numbers match.
+  const target = parsePhone(phone);
+  const phoneExists = drivers.some((d) => {
+    const existing = parsePhone(d.phone);
+    return (
+      existing.dial === target.dial &&
+      existing.national === target.national &&
+      d.id !== editTargetId
+    );
+  });
   return phoneExists ? "This phone number is already registered." : undefined;
 }
 
@@ -181,7 +189,20 @@ export default function Drivers() {
             className="bg-gray-900 rounded-xl p-5 border border-gray-800 hover:border-gray-700 transition-colors space-y-3 cursor-pointer"
           >
             <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-white">{d.name}</p>
+              <div className="flex items-center gap-2 min-w-0">
+                <p className="text-sm font-medium text-white truncate">{d.name}</p>
+                {d.isAssistant ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 shrink-0">
+                    <UserCog className="h-2.5 w-2.5" />
+                    Assistant Driver
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 shrink-0">
+                    <User className="h-2.5 w-2.5" />
+                    Main Driver
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   onClick={(e) => { e.stopPropagation(); openEdit(d); }}
@@ -199,12 +220,29 @@ export default function Drivers() {
             </div>
             <div className="flex items-center gap-2 text-sm text-gray-400">
               <Phone className="h-3.5 w-3.5 shrink-0" />
-              <span>{d.phone}</span>
+              <span>{formatPhone(d.phone)}</span>
             </div>
             <div className="flex items-center gap-2 text-sm text-gray-400">
               <CreditCard className="h-3.5 w-3.5 shrink-0" />
               <span className="font-mono">{d.licenseNumber}</span>
             </div>
+            {d.salary ? (
+              <div className="flex items-center gap-2 text-sm text-emerald-400">
+                <IndianRupee className="h-3.5 w-3.5 shrink-0" />
+                <span>{d.salary.toLocaleString("en-IN")}/mo</span>
+              </div>
+            ) : null}
+            {d.isAssistant && d.mainDriverId && (
+              <div className="flex items-center gap-2 text-xs text-gray-500">
+                <UserCog className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  Assistant of{" "}
+                  <span className="text-gray-300">
+                    {drivers.find((m) => m.id === d.mainDriverId)?.name ?? "—"}
+                  </span>
+                </span>
+              </div>
+            )}
             <div className="flex items-center gap-3 pt-1 flex-wrap">
               <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${statusColor[d.licenseStatus]}`}>
                 <BadgeCheck className="h-3 w-3" />
@@ -304,17 +342,10 @@ export default function Drivers() {
                 <label className="block text-sm font-medium text-gray-400 mb-1.5">
                   Phone <span className="text-rose-400">*</span>
                 </label>
-                <input
-                  type="tel"
+                <PhoneInput
                   value={form.phone}
-                  onChange={(e) => handleChange("phone", e.target.value.replace(/\D/g, "").slice(0, 10))}
-                  placeholder="e.g. 9876543210"
-                  maxLength={10}
-                  className={`w-full h-10 px-3 rounded-lg bg-gray-800 border text-sm text-gray-200 placeholder-gray-500 outline-none focus:ring-1 transition-colors ${
-                    errors.phone
-                      ? "border-rose-500 focus:border-rose-500 focus:ring-rose-500"
-                      : "border-gray-700 focus:border-blue-500 focus:ring-blue-500"
-                  }`}
+                  onChange={(v) => handleChange("phone", v)}
+                  hasError={!!errors.phone}
                 />
                 {errors.phone && <p className="mt-1 text-xs text-rose-400">{errors.phone}</p>}
               </div>

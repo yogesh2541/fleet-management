@@ -1,50 +1,17 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import {
-  collection,
-  getDocs,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-} from "firebase/firestore";
+import { ChevronLeft, Pencil, UserCog, User, Plus, Trash2, Wallet, Loader2 } from "lucide-react";
+import { collection, getDocs, addDoc, deleteDoc, doc } from "firebase/firestore";
 import { db } from "../services/firebase";
 import { useAuth } from "../hooks/useAuth";
-import { useAppContext, type AssistantDriver } from "../context/AppContext";
+import { useAppContext } from "../context/AppContext";
 import {
-  ChevronLeft,
-  User,
-  Camera,
-  Pencil,
-  Trash2,
-  ImagePlus,
-  X,
-} from "lucide-react";
-
-function resizeImageToBase64(file: File, maxPx = 800): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const objectUrl = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      const ratio = Math.min(maxPx / img.width, maxPx / img.height, 1);
-      const w = Math.round(img.width * ratio);
-      const h = Math.round(img.height * ratio);
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) { reject(new Error("Canvas unavailable")); return; }
-      ctx.drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL("image/jpeg", 0.82));
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error("Image load failed"));
-    };
-    img.src = objectUrl;
-  });
-}
+  PhotoAvatar,
+  FormField,
+  CompactDocRow,
+  Lightbox,
+} from "../components/DriverProfileParts";
+import { resizeImageToBase64 } from "../utils/image";
 
 type DriverForm = {
   name: string;
@@ -54,38 +21,33 @@ type DriverForm = {
   photoUrl: string;
   licenseImageUrl: string;
   idProofImageUrl: string;
-};
-
-type AssistantForm = {
-  name: string;
-  phone: string;
-  licenseNumber: string;
-  idProof: string;
-  photoUrl: string;
-  licenseImageUrl: string;
-  idProofImageUrl: string;
+  salary: string; // kept as string for the input; parsed to number on save
 };
 
 export default function DriverDetail() {
   const { id: driverId } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { uid } = useAuth();
   const { drivers, updateDriver, trips, vehicles } = useAppContext();
 
   const driver = drivers.find((d) => d.id === driverId);
 
-  const assignedVehicles = driver
-    ? vehicles.filter((v) => v.driverId === driver.id)
-    : [];
+  // ── Relationship: main ⇄ assistant ───────────────────────
+  const mainDriver =
+    driver?.isAssistant && driver.mainDriverId
+      ? drivers.find((d) => d.id === driver.mainDriverId) ?? null
+      : null;
+  const assistantDriver = driver
+    ? drivers.find((d) => d.isAssistant && d.mainDriverId === driver.id) ?? null
+    : null;
 
+  // For an assistant, "connected trips" follow the main driver's vehicles.
+  const tripOwnerId = driver?.isAssistant ? driver.mainDriverId : driver?.id;
+  const assignedVehicles = tripOwnerId
+    ? vehicles.filter((v) => v.driverId === tripOwnerId)
+    : [];
   const connectedTrips = driver
     ? trips.filter((t) => assignedVehicles.some((v) => v.id === t.vehicleId))
     : [];
-
-  // ── Assistant driver (first one) ─────────────────────────
-  const [assistants, setAssistants] = useState<AssistantDriver[]>([]);
-  const [loadingAssistants, setLoadingAssistants] = useState(true);
-  const assistant = assistants[0] ?? null;
 
   // ── Edit mode + form state ───────────────────────────────
   const [editing, setEditing] = useState(false);
@@ -99,73 +61,34 @@ export default function DriverDetail() {
     photoUrl: driver?.photoUrl ?? "",
     licenseImageUrl: driver?.licenseImageUrl ?? "",
     idProofImageUrl: driver?.idProofImageUrl ?? "",
-  });
-
-  const buildAssistantForm = (a?: AssistantDriver | null): AssistantForm => ({
-    name: a?.name ?? "",
-    phone: a?.phone ?? "",
-    licenseNumber: a?.licenseNumber ?? "",
-    idProof: a?.idProof ?? "",
-    photoUrl: a?.photoUrl ?? "",
-    licenseImageUrl: a?.licenseImageUrl ?? "",
-    idProofImageUrl: a?.idProofImageUrl ?? "",
+    salary: driver?.salary != null ? String(driver.salary) : "",
   });
 
   const [driverForm, setDriverForm] = useState<DriverForm>(buildDriverForm);
-  const [assistantForm, setAssistantForm] = useState<AssistantForm>(() =>
-    buildAssistantForm(null)
-  );
+  const [tab, setTab] = useState<"salary" | "trips">("salary");
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [lightboxTitle, setLightboxTitle] = useState<string>("");
 
   function openLightbox(src: string, title: string) {
+    if (!src) return;
     setLightboxImage(src);
     setLightboxTitle(title);
   }
-
   function closeLightbox() {
     setLightboxImage(null);
     setLightboxTitle("");
   }
 
-  // Reset forms when driver or assistant changes externally
+  // Reset form when the driver changes externally (and we're not editing).
   useEffect(() => {
     if (!editing) setDriverForm(buildDriverForm());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driver?.id, driver?.name, driver?.phone, driver?.licenseNumber, driver?.idProof, driver?.photoUrl, driver?.licenseImageUrl, driver?.idProofImageUrl]);
-
-  useEffect(() => {
-    if (!editing) setAssistantForm(buildAssistantForm(assistant));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assistant?.id, assistant?.name, assistant?.phone, assistant?.licenseNumber, assistant?.idProof, assistant?.photoUrl, assistant?.licenseImageUrl, assistant?.idProofImageUrl]);
-
-  // ── Fetch assistant drivers ──────────────────────────────
-  useEffect(() => {
-    if (!uid || !driverId) return;
-    const col = collection(
-      db,
-      "users",
-      uid,
-      "drivers",
-      driverId,
-      "assistantDrivers"
-    );
-    getDocs(col)
-      .then((snap) => {
-        setAssistants(
-          snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AssistantDriver)
-        );
-      })
-      .finally(() => setLoadingAssistants(false));
-  }, [uid, driverId]);
+  }, [driver?.id, driver?.name, driver?.phone, driver?.licenseNumber, driver?.idProof, driver?.photoUrl, driver?.licenseImageUrl, driver?.idProofImageUrl, driver?.salary]);
 
   // ── Image upload handlers ────────────────────────────────
-  const driverPhotoRef = useRef<HTMLInputElement>(null);
-  const driverLicenseRef = useRef<HTMLInputElement>(null);
-  const driverIdProofRef = useRef<HTMLInputElement>(null);
-  const asstPhotoRef = useRef<HTMLInputElement>(null);
-  const asstLicenseRef = useRef<HTMLInputElement>(null);
-  const asstIdProofRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const licenseRef = useRef<HTMLInputElement>(null);
+  const idProofRef = useRef<HTMLInputElement>(null);
 
   async function handleImageUpload(
     e: React.ChangeEvent<HTMLInputElement>,
@@ -182,12 +105,12 @@ export default function DriverDetail() {
     e.target.value = "";
   }
 
-  // ── Save ────────────────────────────────────────────────
+  // ── Save ─────────────────────────────────────────────────
   async function handleSave() {
-    if (!driver || !uid || !driverId) return;
+    if (!driver) return;
     setSaving(true);
     try {
-      // 1) Update main driver
+      const parsedSalary = parseFloat(driverForm.salary.replace(/[^0-9.]/g, ""));
       await updateDriver({
         ...driver,
         name: driverForm.name.trim(),
@@ -197,61 +120,8 @@ export default function DriverDetail() {
         photoUrl: driverForm.photoUrl,
         licenseImageUrl: driverForm.licenseImageUrl,
         idProofImageUrl: driverForm.idProofImageUrl,
+        salary: Number.isFinite(parsedSalary) ? parsedSalary : 0,
       });
-
-      // 2) Save assistant (create / update / skip if empty)
-      const asstFilled =
-        assistantForm.name.trim() ||
-        assistantForm.phone.trim() ||
-        assistantForm.licenseNumber.trim() ||
-        assistantForm.idProof.trim() ||
-        assistantForm.photoUrl ||
-        assistantForm.licenseImageUrl ||
-        assistantForm.idProofImageUrl;
-
-      if (asstFilled) {
-        const asstData = {
-          name: assistantForm.name.trim(),
-          phone: assistantForm.phone.trim(),
-          licenseNumber: assistantForm.licenseNumber.trim().toUpperCase(),
-          idProof: assistantForm.idProof.trim(),
-          photoUrl: assistantForm.photoUrl,
-          licenseImageUrl: assistantForm.licenseImageUrl,
-          idProofImageUrl: assistantForm.idProofImageUrl,
-        };
-        const colRef = collection(
-          db,
-          "users",
-          uid,
-          "drivers",
-          driverId,
-          "assistantDrivers"
-        );
-
-        if (assistant) {
-          await updateDoc(
-            doc(
-              db,
-              "users",
-              uid,
-              "drivers",
-              driverId,
-              "assistantDrivers",
-              assistant.id
-            ),
-            asstData
-          );
-          setAssistants((prev) =>
-            prev.map((a) =>
-              a.id === assistant.id ? { ...a, ...asstData } : a
-            )
-          );
-        } else {
-          const ref = await addDoc(colRef, asstData);
-          setAssistants((prev) => [...prev, { id: ref.id, ...asstData }]);
-        }
-      }
-
       setEditing(false);
     } finally {
       setSaving(false);
@@ -260,25 +130,7 @@ export default function DriverDetail() {
 
   function handleCancel() {
     setDriverForm(buildDriverForm());
-    setAssistantForm(buildAssistantForm(assistant));
     setEditing(false);
-  }
-
-  async function handleRemoveAssistant() {
-    if (!assistant || !uid || !driverId) return;
-    await deleteDoc(
-      doc(
-        db,
-        "users",
-        uid,
-        "drivers",
-        driverId,
-        "assistantDrivers",
-        assistant.id
-      )
-    );
-    setAssistants((prev) => prev.filter((a) => a.id !== assistant.id));
-    setAssistantForm(buildAssistantForm(null));
   }
 
   if (!driver) {
@@ -300,7 +152,22 @@ export default function DriverDetail() {
       {/* ── Header ────────────────────────────────────────── */}
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-white">Driver Profile</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-semibold text-white">
+              {driver.isAssistant ? "Assistant Driver" : "Driver Profile"}
+            </h1>
+            {driver.isAssistant ? (
+              <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                <UserCog className="h-3 w-3" />
+                Assistant
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400">
+                <User className="h-3 w-3" />
+                Main Driver
+              </span>
+            )}
+          </div>
           <button
             onClick={() => navigate(-1)}
             className="flex items-center gap-1 text-sm text-gray-400 hover:text-gray-200 transition-colors mt-1"
@@ -312,7 +179,7 @@ export default function DriverDetail() {
 
         {!editing && (
           <button
-            onClick={() => setEditing(true)}
+            onClick={() => { setTab("salary"); setEditing(true); }}
             className="flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-700 text-gray-200 hover:bg-gray-800 text-sm font-medium transition-colors"
           >
             <Pencil className="h-4 w-4" />
@@ -321,99 +188,112 @@ export default function DriverDetail() {
         )}
       </div>
 
+      {/* ── Relationship link ─────────────────────────────── */}
+      {(mainDriver || assistantDriver) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {mainDriver && (
+            <button
+              onClick={() => navigate(`/drivers/${mainDriver.id}`)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 transition-colors"
+            >
+              <User className="h-3.5 w-3.5 text-gray-500" />
+              Main driver: <span className="text-white">{mainDriver.name}</span>
+            </button>
+          )}
+          {assistantDriver && (
+            <button
+              onClick={() => navigate(`/drivers/${assistantDriver.id}`)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 transition-colors"
+            >
+              <UserCog className="h-3.5 w-3.5 text-amber-400" />
+              Assistant: <span className="text-white">{assistantDriver.name}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ══════════════════════════════════════════════════
-           Single Card — Main Driver + Assistant Driver
+           Profile Card — horizontal: photo | details | docs
          ══════════════════════════════════════════════════ */}
       <div className="bg-gray-900 rounded-xl border border-gray-800 p-5 sm:p-6">
-        {/* ── TOP: Main Driver (two columns) ─────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* LEFT: Driver Profile */}
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <PhotoAvatar
-                src={driverForm.photoUrl}
-                editing={editing}
-                size="lg"
-                onClick={() => editing && driverPhotoRef.current?.click()}
-              />
-              <input
-                ref={driverPhotoRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) =>
-                  handleImageUpload(e, (url) =>
-                    setDriverForm((f) => ({ ...f, photoUrl: url }))
-                  )
-                }
-              />
-              <div className="flex-1 min-w-0">
-                <p className="text-xs text-gray-500 mb-1">Profile photo</p>
-                <div className="flex flex-wrap items-center gap-3">
-                  {editing && (
-                    <button
-                      onClick={() => driverPhotoRef.current?.click()}
-                      className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                    >
-                      {driverForm.photoUrl ? "Change photo" : "Upload photo"}
-                    </button>
-                  )}
-                  {driverForm.photoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => openLightbox(driverForm.photoUrl, "Driver photo")}
-                      className="text-xs text-gray-300 hover:text-white transition-colors"
-                    >
-                      View photo
-                    </button>
-                  )}
-                </div>
+        <div className="flex flex-col lg:flex-row lg:items-start gap-6 lg:gap-8">
+          {/* ── Photo ─────────────────────────────────────── */}
+          <div className="flex flex-col items-center gap-2 shrink-0 lg:w-44">
+            <PhotoAvatar
+              src={driverForm.photoUrl}
+              size="xl"
+              onClick={() => { if (!editing) setEditing(true); photoRef.current?.click(); }}
+            />
+            <input
+              ref={photoRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) =>
+                handleImageUpload(e, (url) =>
+                  setDriverForm((f) => ({ ...f, photoUrl: url }))
+                )
+              }
+            />
+            {(editing || driverForm.photoUrl) && (
+              <div className="flex items-center gap-3">
+                {editing && (
+                  <button
+                    onClick={() => photoRef.current?.click()}
+                    className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                  >
+                    {driverForm.photoUrl ? "Change photo" : "Upload photo"}
+                  </button>
+                )}
+                {driverForm.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => openLightbox(driverForm.photoUrl, "Driver photo")}
+                    className="text-xs text-gray-400 hover:text-white transition-colors"
+                  >
+                    View photo
+                  </button>
+                )}
               </div>
-            </div>
+            )}
+          </div>
 
+          {/* ── Name + Mobile ─────────────────────────────── */}
+          <div className="w-full lg:w-64 shrink-0 space-y-4">
             <FormField
-              label="Driver Name"
+              label="Name"
               value={driverForm.name}
               onChange={(v) => setDriverForm({ ...driverForm, name: v })}
               editing={editing}
               placeholder="e.g. Ramesh Kumar"
             />
             <FormField
-              label="Mobile"
+              label="Mobile No."
               value={driverForm.phone}
-              onChange={(v) =>
-                setDriverForm({
-                  ...driverForm,
-                  phone: v.replace(/\D/g, "").slice(0, 10),
-                })
-              }
+              onChange={(v) => setDriverForm({ ...driverForm, phone: v })}
               editing={editing}
               placeholder="e.g. 9876543210"
-              maxLength={10}
+              phone
             />
           </div>
 
-          {/* RIGHT: Driver Documents */}
-          <div className="space-y-5">
-            <h3 className="text-sm font-semibold text-white">Documents</h3>
-
-            <DocumentCard
-              title="License"
-              numberLabel="License No."
-              numberValue={driverForm.licenseNumber}
-              onNumberChange={(v) =>
+          {/* ── Documents: License + Aadhar, each = field + image box ─── */}
+          <div className="flex-1 min-w-0 space-y-4">
+            <CompactDocRow
+              label="License"
+              value={driverForm.licenseNumber}
+              onChange={(v) =>
                 setDriverForm({ ...driverForm, licenseNumber: v.toUpperCase() })
               }
               imageUrl={driverForm.licenseImageUrl}
-              onImageClick={() => editing && driverLicenseRef.current?.click()}
-              onImageView={() => openLightbox(driverForm.licenseImageUrl, "Driver License")}
-              onImageRemove={() =>
-                setDriverForm({ ...driverForm, licenseImageUrl: "" })
-              }
+              onImageClick={() => editing && licenseRef.current?.click()}
+              onImageView={() => openLightbox(driverForm.licenseImageUrl, "License")}
+              onImageRemove={() => setDriverForm({ ...driverForm, licenseImageUrl: "" })}
               editing={editing}
+              imageSize="md"
             />
             <input
-              ref={driverLicenseRef}
+              ref={licenseRef}
               type="file"
               accept="image/*"
               className="hidden"
@@ -424,23 +304,19 @@ export default function DriverDetail() {
               }
             />
 
-            <DocumentCard
-              title="Aadhar / PAN"
-              numberLabel="No."
-              numberValue={driverForm.idProof}
-              onNumberChange={(v) =>
-                setDriverForm({ ...driverForm, idProof: v })
-              }
+            <CompactDocRow
+              label="Aadhar"
+              value={driverForm.idProof}
+              onChange={(v) => setDriverForm({ ...driverForm, idProof: v })}
               imageUrl={driverForm.idProofImageUrl}
-              onImageClick={() => editing && driverIdProofRef.current?.click()}
-              onImageView={() => openLightbox(driverForm.idProofImageUrl, "Driver Aadhar / PAN")}
-              onImageRemove={() =>
-                setDriverForm({ ...driverForm, idProofImageUrl: "" })
-              }
+              onImageClick={() => editing && idProofRef.current?.click()}
+              onImageView={() => openLightbox(driverForm.idProofImageUrl, "Aadhar / PAN")}
+              onImageRemove={() => setDriverForm({ ...driverForm, idProofImageUrl: "" })}
               editing={editing}
+              imageSize="md"
             />
             <input
-              ref={driverIdProofRef}
+              ref={idProofRef}
               type="file"
               accept="image/*"
               className="hidden"
@@ -453,151 +329,7 @@ export default function DriverDetail() {
           </div>
         </div>
 
-        {/* ── FULL-WIDTH DIVIDER ──────────────────────────── */}
-        <div className="border-t border-gray-800 my-8" />
-
-        {/* ── BOTTOM: Assistant Driver (two columns) ─────── */}
-        <div className="flex items-center justify-between mb-5">
-          <h3 className="text-sm font-semibold text-white">Assistant Driver</h3>
-          {!editing && assistant && (
-            <button
-              onClick={handleRemoveAssistant}
-              className="p-1.5 rounded-lg text-gray-500 hover:text-rose-400 hover:bg-gray-800 transition-colors"
-              title="Remove assistant"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* LEFT: Assistant Profile (compact) */}
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <PhotoAvatar
-                src={assistantForm.photoUrl}
-                editing={editing}
-                size="sm"
-                onClick={() => editing && asstPhotoRef.current?.click()}
-              />
-              <input
-                ref={asstPhotoRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) =>
-                  handleImageUpload(e, (url) =>
-                    setAssistantForm((f) => ({ ...f, photoUrl: url }))
-                  )
-                }
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                {editing && (
-                  <button
-                    onClick={() => asstPhotoRef.current?.click()}
-                    className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                  >
-                    {assistantForm.photoUrl ? "Change photo" : "Upload photo"}
-                  </button>
-                )}
-                {assistantForm.photoUrl && (
-                  <button
-                    type="button"
-                    onClick={() => openLightbox(assistantForm.photoUrl, "Assistant photo")}
-                    className="text-xs text-gray-300 hover:text-white transition-colors"
-                  >
-                    View photo
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <FormField
-              label="Name"
-              value={assistantForm.name}
-              onChange={(v) => setAssistantForm({ ...assistantForm, name: v })}
-              editing={editing}
-              placeholder="Assistant name"
-            />
-            <FormField
-              label="Mobile No."
-              value={assistantForm.phone}
-              onChange={(v) =>
-                setAssistantForm({
-                  ...assistantForm,
-                  phone: v.replace(/\D/g, "").slice(0, 10),
-                })
-              }
-              editing={editing}
-              placeholder="e.g. 9876543210"
-              maxLength={10}
-            />
-          </div>
-
-          {/* RIGHT: Assistant Doc. (compact rows) */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-              Doc.
-            </h4>
-
-            <CompactDocRow
-              label="License No."
-              value={assistantForm.licenseNumber}
-              onChange={(v) =>
-                setAssistantForm({
-                  ...assistantForm,
-                  licenseNumber: v.toUpperCase(),
-                })
-              }
-              imageUrl={assistantForm.licenseImageUrl}
-              onImageClick={() => editing && asstLicenseRef.current?.click()}
-              onImageView={() => openLightbox(assistantForm.licenseImageUrl, "Assistant License")}
-              onImageRemove={() =>
-                setAssistantForm({ ...assistantForm, licenseImageUrl: "" })
-              }
-              editing={editing}
-            />
-            <input
-              ref={asstLicenseRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) =>
-                handleImageUpload(e, (url) =>
-                  setAssistantForm((f) => ({ ...f, licenseImageUrl: url }))
-                )
-              }
-            />
-
-            <CompactDocRow
-              label="Aadhar No."
-              value={assistantForm.idProof}
-              onChange={(v) =>
-                setAssistantForm({ ...assistantForm, idProof: v })
-              }
-              imageUrl={assistantForm.idProofImageUrl}
-              onImageClick={() => editing && asstIdProofRef.current?.click()}
-              onImageView={() => openLightbox(assistantForm.idProofImageUrl, "Assistant Aadhar / PAN")}
-              onImageRemove={() =>
-                setAssistantForm({ ...assistantForm, idProofImageUrl: "" })
-              }
-              editing={editing}
-            />
-            <input
-              ref={asstIdProofRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) =>
-                handleImageUpload(e, (url) =>
-                  setAssistantForm((f) => ({ ...f, idProofImageUrl: url }))
-                )
-              }
-            />
-          </div>
-        </div>
-
-        {/* ── Cancel / Save (inside the card) ─────────────── */}
+        {/* ── Cancel / Save ─────────────────────────────────── */}
         {editing && (
           <div className="flex items-center gap-3 justify-end pt-6 mt-6 border-t border-gray-800">
             <button
@@ -618,353 +350,365 @@ export default function DriverDetail() {
         )}
       </div>
 
-      {/* ── Connected Trips ─────────────────────────────── */}
-      {!loadingAssistants && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-white">Connected Trips</h2>
-          {connectedTrips.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-gray-700 bg-gray-900 p-6 text-sm text-gray-400">
-              No trips are currently connected to this driver's assigned truck.
-            </div>
+      {/* ══════════════════════════════════════════════════
+           Tabs — Salary | Connected Trips
+         ══════════════════════════════════════════════════ */}
+      <div>
+        {/* ── Tab bar ──────────────────────────────────────── */}
+        <div className="flex gap-1 border-b border-gray-800">
+          <button
+            onClick={() => setTab("salary")}
+            className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
+              tab === "salary" ? "text-blue-400" : "text-gray-400 hover:text-gray-200"
+            }`}
+          >
+            Salary
+            {tab === "salary" && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400 rounded-full" />
+            )}
+          </button>
+          <button
+            onClick={() => setTab("trips")}
+            className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
+              tab === "trips" ? "text-blue-400" : "text-gray-400 hover:text-gray-200"
+            }`}
+          >
+            Connected Trips
+            {tab === "trips" && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400 rounded-full" />
+            )}
+          </button>
+        </div>
+
+        {/* ── Tab content ──────────────────────────────────── */}
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-5 sm:p-6 mt-4">
+          {tab === "salary" ? (
+            <SalaryTab
+              driverId={driver.id}
+              monthlySalary={driver.salary}
+              editing={editing}
+              salaryInput={driverForm.salary}
+              onSalaryInputChange={(v) =>
+                setDriverForm({ ...driverForm, salary: v })
+              }
+            />
           ) : (
-            <div className="bg-gray-900 rounded-xl border border-gray-800 overflow-hidden">
-              <table className="w-full text-sm text-left">
-                <thead>
-                  <tr className="border-b border-gray-800 text-gray-400">
-                    <th className="px-5 py-3 font-medium">Date</th>
-                    <th className="px-5 py-3 font-medium">Vehicle</th>
-                    <th className="px-5 py-3 font-medium">Route</th>
-                    <th className="px-5 py-3 font-medium text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {connectedTrips.map((trip) => {
-                    const amount = trip.lines.reduce(
-                      (sum, line) => sum + line.received - line.spent,
-                      0
-                    );
-                    const vehicle = vehicles.find(
-                      (v) => v.id === trip.vehicleId
-                    );
-                    return (
-                      <tr
-                        key={trip.id}
-                        className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors"
-                      >
-                        <td className="px-5 py-3 text-gray-300">
-                          {new Date(trip.date).toLocaleDateString("en-IN", {
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </td>
-                        <td className="px-5 py-3 text-gray-300">
-                          {vehicle?.truckNumber ||
-                            vehicle?.name ||
-                            trip.vehicleId}
-                        </td>
-                        <td className="px-5 py-3 text-gray-300">
-                          {trip.from} → {trip.to}
-                        </td>
-                        <td className="px-5 py-3 text-right text-emerald-400 font-medium">
-                          ₹{amount.toLocaleString("en-IN")}
-                        </td>
+            <div>
+              <div className="flex items-center justify-end mb-4">
+                <span className="text-xs text-gray-500">
+                  {connectedTrips.length} trip{connectedTrips.length === 1 ? "" : "s"}
+                </span>
+              </div>
+              {connectedTrips.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-gray-700 p-6 text-sm text-gray-400">
+                  {driver.isAssistant
+                    ? "No trips connected to the main driver's assigned truck."
+                    : "No trips are currently connected to this driver's assigned truck."}
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-lg border border-gray-800">
+                  <table className="w-full text-sm text-left">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-gray-400">
+                        <th className="px-4 py-3 font-medium">Date</th>
+                        <th className="px-4 py-3 font-medium">Vehicle</th>
+                        <th className="px-4 py-3 font-medium">Route</th>
+                        <th className="px-4 py-3 font-medium text-right">Amount</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody>
+                      {connectedTrips.map((trip) => {
+                        const amount = trip.lines.reduce(
+                          (sum, line) => sum + line.received - line.spent,
+                          0
+                        );
+                        const vehicle = vehicles.find((v) => v.id === trip.vehicleId);
+                        return (
+                          <tr
+                            key={trip.id}
+                            className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors"
+                          >
+                            <td className="px-4 py-3 text-gray-300">
+                              {new Date(trip.date).toLocaleDateString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })}
+                            </td>
+                            <td className="px-4 py-3 text-gray-300">
+                              {vehicle?.truckNumber || vehicle?.name || trip.vehicleId}
+                            </td>
+                            <td className="px-4 py-3 text-gray-300">
+                              {trip.from} → {trip.to}
+                            </td>
+                            <td className="px-4 py-3 text-right text-emerald-400 font-medium">
+                              ₹{amount.toLocaleString("en-IN")}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
-      )}
+      </div>
 
       {lightboxImage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-          <div className="absolute inset-0" onClick={closeLightbox} />
-          <div className="relative max-h-[90vh] max-w-[90vw] overflow-hidden rounded-3xl border border-white/10 bg-black">
-            <button
-              type="button"
-              onClick={closeLightbox}
-              className="absolute right-4 top-4 z-10 rounded-full bg-black/70 p-2 text-gray-200 hover:text-white transition-colors"
-            >
-              <X className="h-5 w-5" />
-            </button>
-            <div className="flex min-h-[200px] items-center justify-center p-4">
-              <img
-                src={lightboxImage}
-                alt={lightboxTitle}
-                className="max-h-[80vh] max-w-[80vw] object-contain rounded-2xl"
-              />
-            </div>
-            <p className="px-6 pb-5 text-center text-sm text-gray-300">{lightboxTitle}</p>
-          </div>
-        </div>
+        <Lightbox src={lightboxImage} title={lightboxTitle} onClose={closeLightbox} />
       )}
     </div>
   );
 }
 
 // ════════════════════════════════════════════════════════════════
-// Helper Components
+// Salary Tab — base salary + payment ledger
 // ════════════════════════════════════════════════════════════════
 
-function PhotoAvatar({
-  src,
-  editing,
-  size,
-  onClick,
-}: {
-  src: string;
-  editing: boolean;
-  size: "lg" | "sm";
-  onClick?: () => void;
-}) {
-  const dims = size === "lg" ? "h-20 w-20" : "h-14 w-14";
-  const iconSize = size === "lg" ? "h-9 w-9" : "h-6 w-6";
+const PAYMENT_TYPES = ["Salary", "Advance", "Bonus", "Deduction"] as const;
+type PaymentType = (typeof PAYMENT_TYPES)[number];
 
-  return (
-    <button
-      onClick={onClick}
-      disabled={!editing}
-      className={`relative ${dims} shrink-0 rounded-full border-2 border-gray-700 overflow-hidden ${
-        editing ? "cursor-pointer group" : "cursor-default"
-      }`}
-      title={editing ? "Click to upload photo" : ""}
-    >
-      {src ? (
-        <img src={src} alt="Profile" className="h-full w-full object-cover" />
-      ) : (
-        <div className="h-full w-full bg-gray-800 flex items-center justify-center text-gray-500">
-          <User className={iconSize} />
-        </div>
-      )}
-      {editing && (
-        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-          <Camera className="h-5 w-5 text-white" />
-        </div>
-      )}
-    </button>
-  );
+interface SalaryPayment {
+  id: string;
+  date: string;
+  type: PaymentType;
+  amount: number;
+  note?: string;
 }
 
-function FormField({
-  label,
-  value,
-  onChange,
-  editing,
-  placeholder,
-  maxLength,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  editing: boolean;
-  placeholder?: string;
-  maxLength?: number;
-}) {
-  return (
-    <div>
-      <label className="block text-xs font-medium text-gray-400 mb-1">
-        {label}
-      </label>
-      {editing ? (
-        <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          maxLength={maxLength}
-          className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-        />
-      ) : (
-        <p className="h-10 px-3 flex items-center text-sm text-gray-200">
-          {value || <span className="text-gray-600">—</span>}
-        </p>
-      )}
-    </div>
-  );
+const paymentTypeColor: Record<PaymentType, string> = {
+  Salary: "bg-emerald-500/15 text-emerald-400",
+  Advance: "bg-blue-500/15 text-blue-400",
+  Bonus: "bg-purple-500/15 text-purple-400",
+  Deduction: "bg-rose-500/15 text-rose-400",
+};
+
+// Deductions reduce the amount disbursed; everything else adds to it.
+function signedAmount(p: SalaryPayment): number {
+  return p.type === "Deduction" ? -p.amount : p.amount;
 }
 
-function DocumentCard({
-  title,
-  numberLabel,
-  numberValue,
-  onNumberChange,
-  imageUrl,
-  onImageClick,
-  onImageRemove,
-  onImageView,
+function SalaryTab({
+  driverId,
+  monthlySalary,
   editing,
+  salaryInput,
+  onSalaryInputChange,
 }: {
-  title: string;
-  numberLabel: string;
-  numberValue: string;
-  onNumberChange: (v: string) => void;
-  imageUrl: string;
-  onImageClick: () => void;
-  onImageRemove: () => void;
-  onImageView: () => void;
+  driverId: string;
+  monthlySalary?: number;
   editing: boolean;
+  salaryInput: string;
+  onSalaryInputChange: (v: string) => void;
 }) {
-  return (
-    <div className="bg-gray-800/50 border border-gray-700 rounded-lg p-4 space-y-3">
-      <h4 className="text-sm font-medium text-white">{title}</h4>
-      <div>
-        <label className="block text-xs font-medium text-gray-400 mb-1">
-          {numberLabel}
-        </label>
-        {editing ? (
-          <input
-            value={numberValue}
-            onChange={(e) => onNumberChange(e.target.value)}
-            placeholder="Enter number"
-            className="w-full h-9 px-3 rounded-lg bg-gray-900 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors font-mono"
-          />
-        ) : (
-          <p className="h-9 px-3 flex items-center text-sm text-gray-200 font-mono">
-            {numberValue || <span className="text-gray-600">—</span>}
-          </p>
-        )}
-      </div>
+  const { uid } = useAuth();
+  const [payments, setPayments] = useState<SalaryPayment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-      <div>
-        {imageUrl ? (
-          <div className="space-y-2">
-            <div className="relative inline-block">
-              <button
-                type="button"
-                onClick={onImageView}
-                className="group inline-flex overflow-hidden rounded-lg border border-gray-700"
-              >
-                <img
-                  src={imageUrl}
-                  alt={title}
-                  className="h-24 w-auto max-w-full object-cover"
-                />
-              </button>
-              {editing && (
-                <button
-                  onClick={onImageRemove}
-                  className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center text-white shadow-lg transition-colors"
-                  title="Remove image"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onImageView}
-                className="text-xs text-gray-300 hover:text-white transition-colors"
-              >
-                View
-              </button>
-              {editing && (
-                <button
-                  onClick={onImageClick}
-                  className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                >
-                  Change
-                </button>
-              )}
-            </div>
+  const [form, setForm] = useState<{ date: string; type: PaymentType; amount: string; note: string }>({
+    date: new Date().toISOString().split("T")[0],
+    type: "Salary",
+    amount: "",
+    note: "",
+  });
+
+  useEffect(() => {
+    if (!uid) { setLoading(false); return; }
+    const col = collection(db, "users", uid, "drivers", driverId, "salaryPayments");
+    getDocs(col)
+      .then((snap) => {
+        setPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as SalaryPayment));
+      })
+      .finally(() => setLoading(false));
+  }, [uid, driverId]);
+
+  const sorted = [...payments].sort((a, b) => b.date.localeCompare(a.date));
+  const totalPaid = payments.reduce((sum, p) => sum + signedAmount(p), 0);
+
+  async function handleAdd() {
+    const amount = parseFloat(form.amount.replace(/[^0-9.]/g, ""));
+    if (!form.date) { setError("Date is required."); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { setError("Enter a valid amount."); return; }
+    if (!uid) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const data: Omit<SalaryPayment, "id"> = {
+        date: form.date,
+        type: form.type,
+        amount,
+        ...(form.note.trim() ? { note: form.note.trim() } : {}),
+      };
+      const col = collection(db, "users", uid, "drivers", driverId, "salaryPayments");
+      const ref = await addDoc(col, data);
+      setPayments((prev) => [...prev, { id: ref.id, ...data }]);
+      setForm({ date: new Date().toISOString().split("T")[0], type: "Salary", amount: "", note: "" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || !uid) return;
+    await deleteDoc(doc(db, "users", uid, "drivers", driverId, "salaryPayments", deleteTarget));
+    setPayments((prev) => prev.filter((p) => p.id !== deleteTarget));
+    setDeleteTarget(null);
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Summary: monthly salary + total paid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="rounded-lg border border-gray-800 bg-gray-800/30 p-4">
+          <p className="text-xs text-gray-500 mb-1">Monthly Salary</p>
+          {editing ? (
+            <input
+              value={salaryInput}
+              onChange={(e) => onSalaryInputChange(e.target.value.replace(/[^0-9.]/g, ""))}
+              inputMode="numeric"
+              placeholder="e.g. 25000"
+              className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+            />
+          ) : (
+            <p className="text-2xl font-semibold text-white">
+              {monthlySalary
+                ? `₹${monthlySalary.toLocaleString("en-IN")}`
+                : <span className="text-gray-600 text-base font-normal">Not set</span>}
+            </p>
+          )}
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-800/30 p-4 flex items-center gap-3">
+          <div className="h-10 w-10 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0">
+            <Wallet className="h-5 w-5 text-emerald-400" />
           </div>
-        ) : (
-          <button
-            onClick={onImageClick}
-            disabled={!editing}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border border-dashed text-xs font-medium transition-colors ${
-              editing
-                ? "border-gray-600 text-gray-300 hover:border-blue-500 hover:text-blue-400 cursor-pointer"
-                : "border-gray-700 text-gray-600 cursor-not-allowed"
-            }`}
-          >
-            <ImagePlus className="h-3.5 w-3.5" />
-            {editing ? "Add image" : "No image"}
-          </button>
-        )}
+          <div>
+            <p className="text-xs text-gray-500">Total Paid</p>
+            <p className="text-2xl font-semibold text-emerald-400">₹{totalPaid.toLocaleString("en-IN")}</p>
+          </div>
+        </div>
       </div>
-    </div>
-  );
-}
 
-function CompactDocRow({
-  label,
-  value,
-  onChange,
-  imageUrl,
-  onImageClick,
-  onImageRemove,
-  onImageView,
-  editing,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  imageUrl: string;
-  onImageClick: () => void;
-  onImageRemove: () => void;
-  onImageView: () => void;
-  editing: boolean;
-}) {
-  return (
-    <div className="flex items-end gap-2">
-      <div className="flex-1 min-w-0">
-        <label className="block text-xs text-gray-500 mb-1">{label}</label>
-        {editing ? (
-          <input
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder="Enter number"
-            className="w-full h-9 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors font-mono"
-          />
-        ) : (
-          <p className="h-9 px-3 flex items-center text-sm text-gray-200 font-mono bg-gray-800/30 rounded-lg">
-            {value || <span className="text-gray-600">—</span>}
-          </p>
-        )}
-      </div>
-      <div className="shrink-0">
-        {imageUrl ? (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={onImageView}
-              className="h-9 w-9 overflow-hidden rounded-lg border border-gray-700"
-              title="View image"
+      {/* Add payment */}
+      <div className="rounded-lg border border-gray-800 p-4 space-y-3">
+        <h3 className="text-sm font-semibold text-white">Record Payment</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-[9.5rem_8rem_8rem_1fr_auto] gap-3 items-end">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Date</label>
+            <input
+              type="date"
+              value={form.date}
+              onChange={(e) => setForm({ ...form, date: e.target.value })}
+              className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Type</label>
+            <select
+              value={form.type}
+              onChange={(e) => setForm({ ...form, type: e.target.value as PaymentType })}
+              className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 outline-none focus:border-blue-500 transition-colors"
             >
-              <img
-                src={imageUrl}
-                alt={label}
-                className="h-full w-full object-cover"
-              />
-            </button>
-            {editing && (
-              <button
-                onClick={onImageRemove}
-                className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center text-white"
-                title="Remove image"
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            )}
+              {PAYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Amount (₹)</label>
+            <input
+              value={form.amount}
+              onChange={(e) => setForm({ ...form, amount: e.target.value.replace(/[^0-9.]/g, "") })}
+              inputMode="numeric"
+              placeholder="0"
+              className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Note (optional)</label>
+            <input
+              value={form.note}
+              onChange={(e) => setForm({ ...form, note: e.target.value })}
+              placeholder="e.g. June salary"
+              className="w-full h-10 px-3 rounded-lg bg-gray-800 border border-gray-700 text-sm text-gray-200 placeholder-gray-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+            />
+          </div>
+          <button
+            onClick={handleAdd}
+            disabled={saving}
+            className="h-10 flex items-center justify-center gap-1.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-sm font-medium text-white transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            Add
+          </button>
+        </div>
+        {error && <p className="text-xs text-rose-400">{error}</p>}
+      </div>
+
+      {/* Ledger */}
+      <div className="overflow-hidden rounded-lg border border-gray-800">
+        {loading ? (
+          <div className="flex items-center justify-center h-24">
+            <Loader2 className="h-5 w-5 animate-spin text-gray-500" />
+          </div>
+        ) : sorted.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-28 text-gray-500 text-sm gap-2">
+            <Wallet className="h-6 w-6 opacity-40" />
+            No payments recorded yet
           </div>
         ) : (
-          <button
-            onClick={onImageClick}
-            disabled={!editing}
-            className={`h-9 w-9 rounded-lg border border-dashed flex items-center justify-center transition-colors ${
-              editing
-                ? "border-gray-600 text-gray-400 hover:border-blue-500 hover:text-blue-400 cursor-pointer"
-                : "border-gray-700 text-gray-700 cursor-not-allowed"
-            }`}
-            title="Add image"
-          >
-            <ImagePlus className="h-4 w-4" />
-          </button>
+          <table className="w-full text-sm text-left">
+            <thead>
+              <tr className="border-b border-gray-800 text-gray-400">
+                <th className="px-5 py-3 font-medium">Date</th>
+                <th className="px-5 py-3 font-medium">Type</th>
+                <th className="px-5 py-3 font-medium">Note</th>
+                <th className="px-5 py-3 font-medium text-right">Amount</th>
+                <th className="px-5 py-3 font-medium w-10"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((p) => (
+                <tr key={p.id} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors">
+                  <td className="px-5 py-3 text-gray-300">
+                    {new Date(p.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                  </td>
+                  <td className="px-5 py-3">
+                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${paymentTypeColor[p.type]}`}>{p.type}</span>
+                  </td>
+                  <td className="px-5 py-3 text-gray-400">{p.note || <span className="text-gray-600">—</span>}</td>
+                  <td className={`px-5 py-3 text-right font-medium ${p.type === "Deduction" ? "text-rose-400" : "text-gray-200"}`}>
+                    {p.type === "Deduction" ? "−" : ""}₹{p.amount.toLocaleString("en-IN")}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <button
+                      onClick={() => setDeleteTarget(p.id)}
+                      className="p-1.5 rounded-lg text-gray-500 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="bg-gray-900 border border-gray-800 rounded-xl w-full max-w-sm p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-white">Delete Payment</h2>
+            <p className="text-sm text-gray-400">Remove this payment record? This cannot be undone.</p>
+            <div className="flex items-center gap-3 justify-end">
+              <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-lg text-sm font-medium text-gray-300 hover:bg-gray-800 transition-colors">Cancel</button>
+              <button onClick={handleDelete} className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-medium text-white transition-colors">Yes, Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

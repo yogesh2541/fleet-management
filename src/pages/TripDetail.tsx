@@ -1,6 +1,8 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { ChevronLeft, MapPin, Calendar, Weight, DollarSign, TrendingUp, TrendingDown, Truck } from "lucide-react";
 import { useAppContext } from "../context/AppContext";
+import { formatPhone } from "../utils/phone";
+import { tripTransporters } from "../utils/transporters";
 
 function formatCurrency(n: number) {
   return "₹" + n.toLocaleString("en-IN");
@@ -28,6 +30,7 @@ export default function TripDetail() {
   }
 
   const vehicle = vehicles.find((v) => v.id === trip.vehicleId);
+  const transporters = tripTransporters(trip);
   const totalSpent = trip.lines.reduce((s, l) => s + l.spent, 0);
   const totalReceived = trip.lines.reduce((s, l) => s + l.received, 0);
   const net = totalReceived - totalSpent;
@@ -43,6 +46,9 @@ export default function TripDetail() {
           <ChevronLeft className="h-5 w-5" />
         </button>
         <div>
+          <p className="text-xs uppercase tracking-wide text-gray-500 mb-1">
+            Trip No. {trip.tripNo || trip.id.slice(0, 6).toUpperCase()}
+          </p>
           <h1 className="text-xl font-bold text-white">
             {trip.from} → {trip.to}
           </h1>
@@ -60,11 +66,11 @@ export default function TripDetail() {
       </div>
 
       {/* Info Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-2">
           <div className="flex items-center gap-1.5 text-gray-500 text-xs">
             <Calendar className="h-3.5 w-3.5" />
-            Date
+            Start Date
           </div>
           <p className="text-sm font-medium text-white">
             {new Date(trip.date).toLocaleDateString("en-IN", {
@@ -75,34 +81,56 @@ export default function TripDetail() {
           </p>
         </div>
 
-        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-1">
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-2">
+          <div className="flex items-center gap-1.5 text-gray-500 text-xs">
+            <Calendar className="h-3.5 w-3.5" />
+            End Date
+          </div>
+          <p className="text-sm font-medium text-white">
+            {trip.endDate ? new Date(trip.endDate).toLocaleDateString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            }) : "—"}
+          </p>
+        </div>
+
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-2">
           <div className="flex items-center gap-1.5 text-gray-500 text-xs">
             <Weight className="h-3.5 w-3.5" />
             Load Weight
           </div>
           <p className="text-sm font-medium text-white">
-            {trip.loadWeight.toLocaleString("en-IN")} kg
+            {trip.loadWeight.toLocaleString("en-IN")} tons
           </p>
         </div>
 
-        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-1">
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-2">
           <div className="flex items-center gap-1.5 text-gray-500 text-xs">
             <DollarSign className="h-3.5 w-3.5" />
-            Total Amount
+            Load Fare
           </div>
           <p className="text-sm font-medium text-white">
             {formatCurrency(trip.totalAmount)}
           </p>
         </div>
 
-        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-1">
+        <div className="bg-gray-900 rounded-xl border border-gray-800 p-4 flex flex-col gap-2 sm:col-span-2">
           <div className="flex items-center gap-1.5 text-gray-500 text-xs">
             <Truck className="h-3.5 w-3.5" />
-            Vehicle
+            Transporter
           </div>
-          <p className="text-sm font-medium text-white truncate">
-            {vehicle ? vehicle.truckNumber || vehicle.name : "—"}
-          </p>
+          {transporters.length === 0 ? (
+            <p className="text-sm font-medium text-white">—</p>
+          ) : (
+            transporters.map((t, i) => (
+              <div key={i}>
+                <p className="text-sm font-medium text-white">{t.name || "—"}</p>
+                <p className="text-xs text-gray-400">{formatPhone(t.phone) || "—"}</p>
+              </div>
+            ))
+          )}
+          <p className="text-xs text-gray-400">Vehicle: {vehicle ? vehicle.truckNumber || vehicle.name : "—"}</p>
         </div>
       </div>
 
@@ -133,7 +161,13 @@ export default function TripDetail() {
           <p className="text-sm text-gray-500 text-center py-4">No lines recorded.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm table-fixed">
+              {/* Column ratio 60:20:20 (Detail : Spent : Received). */}
+              <colgroup>
+                <col style={{ width: "60%" }} />
+                <col style={{ width: "20%" }} />
+                <col style={{ width: "20%" }} />
+              </colgroup>
               <thead>
                 <tr className="border-b border-gray-800">
                   <th className="text-left text-xs font-medium text-gray-500 pb-3 pr-4">Detail</th>
